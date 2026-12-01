@@ -8,7 +8,7 @@ from datetime import datetime
 # --- CONFIGURACIÓN (Lee desde Variables de Entorno de GitHub) ---
 APIFY_TOKEN = os.getenv("APIFY_TOKEN")
 DB_HOST = os.getenv("DB_HOST")
-DB_PORT = int(os.getenv("DB_PORT", 4000))
+DB_PORT = int(os.getenv("DB_PORT") or 4000)
 DB_USER = os.getenv("DB_USER")
 DB_PASSWORD = os.getenv("DB_PASSWORD")
 DB_NAME = os.getenv("DB_NAME")
@@ -62,33 +62,78 @@ def run_apify_scraper():
 def process_and_calculate(raw_data):
     """Calcula Engagement Rate y detecta picos."""
     df = pd.DataFrame(raw_data)
+    
+    # 🔍 DEBUG: Imprimir las columnas reales que devuelve Apify
+    print(f"🔍 Columnas disponibles en los datos: {list(df.columns)}")
+    print(f"🔍 Primer registro completo: {df.iloc[0] if not df.empty else 'Sin datos'}")
+    
     analytics = []
     
     for handle in TARGET_HANDLES:
-        handle_posts = df[df['ownerUsername'] == handle]
+        # Intentar diferentes nombres de campos que Apify podría usar
+        handle_posts = pd.DataFrame()
+        
+        # Probar diferentes campos posibles
+        for col in ['ownerUsername', 'username', 'owner', 'user']:
+            if col in df.columns:
+                handle_posts = df[df[col] == handle]
+                if not handle_posts.empty:
+                    break
         
         if handle_posts.empty:
             print(f"⚠️ No se encontraron datos para {handle}")
             continue
             
         profile_info = handle_posts.iloc[0]
-        followers = profile_info.get('ownerFollowers', 0)
         
+        # Intentar diferentes campos de seguidores
+        followers = 0
+        for col in ['ownerFollowers', 'followers', 'followersCount', 'edge_followed_by']:
+            if col in profile_info:
+                followers = profile_info[col]
+                if isinstance(followers, dict):
+                    followers = followers.get('count', 0)
+                break
+        
+        # Calcular Engagement
         if followers > 0:
-            avg_likes = handle_posts['likes'].mean() if 'likes' in handle_posts.columns else 0
-            avg_comments = handle_posts['comments'].mean() if 'comments' in handle_posts.columns else 0
+            avg_likes = 0
+            avg_comments = 0
+            
+            for col in ['likes', 'likesCount', 'likeCount']:
+                if col in handle_posts.columns:
+                    avg_likes = handle_posts[col].mean()
+                    break
+            
+            for col in ['comments', 'commentsCount', 'commentCount']:
+                if col in handle_posts.columns:
+                    avg_comments = handle_posts[col].mean()
+                    break
+            
             engagement_rate = ((avg_likes + avg_comments) / followers) * 100
         else:
             engagement_rate = 0.0
             
         is_spike = 1 if engagement_rate > 5.0 else 0
         
+        # Obtener URL del post
+        post_url = ''
+        for col in ['url', 'postUrl', 'shortcodeUrl']:
+            if col in profile_info:
+                post_url = profile_info[col]
+                break
+        
         analytics.append({
             "handle": handle,
             "followers": followers,
             "engagement_rate": round(engagement_rate, 4),
             "is_spike": is_spike,
-            "posts": handle_posts.to_dict('records')
+            "posts": [{
+                'url': post_url,
+                'likes': profile_info.get('likes', profile_info.get('likesCount', 0)),
+                'comments': profile_info.get('comments', profile_info.get('commentsCount', 0)),
+                'timestamp': profile_info.get('timestamp', None)
+            }]
         })
         
     return analytics

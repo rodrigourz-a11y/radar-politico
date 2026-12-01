@@ -44,17 +44,24 @@ def connect_db():
 
 def load_data():
     conn = connect_db()
-    query = """
-        SELECT sm.*, p.name, p.role, p.commune, p.political_leaning, p.instagram_handle
-        FROM social_metrics sm
-        JOIN politicians p ON sm.politician_id = p.id
-        WHERE sm.platform = 'Instagram'
-        ORDER BY sm.metric_date ASC
-    """
     try:
-        return pd.read_sql(query, conn)
+        query = """
+            SELECT sm.*, p.name, p.role, p.commune, p.political_leaning, p.instagram_handle
+            FROM social_metrics sm
+            JOIN politicians p ON sm.politician_id = p.id
+            WHERE sm.platform = 'Instagram'
+            ORDER BY sm.metric_date ASC
+        """
+        df = pd.read_sql(query, conn)
+        return df
+    except Exception as e:
+        st.error(f"Error al cargar datos: {e}")
+        return pd.DataFrame()
     finally:
-        conn.close()
+        try:
+            conn.close()
+        except:
+            pass  # Ignorar si ya estaba cerrada
 
 
 df = load_data()
